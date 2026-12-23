@@ -4,6 +4,11 @@ All notable changes to this project are documented here. Format based on [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- Live transcription on CPU could fall minutes behind and drop lines ("Transcription queue overloaded"). A clip where Whisper started repeating itself kept decoding the same audio over and over (13 seconds of audio took two minutes) and held up both streams. Each live clip is now decoded once, with a token budget that matches its length.
+- After a "Whisper worker timed out" error the live transcript stayed silent for up to a minute while the worker restarted. The worker no longer loads torch and transformers, which it never used, so it starts in about a second plus the model load. The final pass starts faster for the same reason.
+
 ## [1.7.0] - 2026-11-25
 
 ### Added
