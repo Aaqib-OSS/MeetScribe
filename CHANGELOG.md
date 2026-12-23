@@ -4,6 +4,8 @@ All notable changes to this project are documented here. Format based on [Keep a
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-23
+
 ### Fixed
 
 - Live transcription on CPU could fall minutes behind and drop lines ("Transcription queue overloaded"). A clip where Whisper started repeating itself kept decoding the same audio over and over (13 seconds of audio took two minutes) and held up both streams. Each live clip is now decoded once, with a token budget that matches its length.
