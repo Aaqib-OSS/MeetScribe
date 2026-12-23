@@ -31,6 +31,15 @@ import os
 import sys
 import time
 import traceback
+import wave
+
+# ctranslate2 imports its model converters at import time, and those try
+# torch and transformers (installed only for convert_ct2.py). Neither is used
+# here, but importing them costs 8s warm and over 40s cold on Windows, on every
+# worker start and every restart after a timeout. The converter import is
+# wrapped in `except ImportError`, so blocking both modules is safe.
+sys.modules.setdefault('torch', None)
+sys.modules.setdefault('transformers', None)
 
 MODEL = None
 MODEL_KEY = None  # (name, device, compute_type, model_dir, cpu_threads)
@@ -38,6 +47,30 @@ MODEL_KEY = None  # (name, device, compute_type, model_dir, cpu_threads)
 # Confidence gate for decoded segments (Whisper's own defaults).
 NO_SPEECH_THRESHOLD = 0.6
 LOGPROB_THRESHOLD = -1.0
+
+# Token budget per utterance. Fast speech is about 7 tokens a second; a
+# repetition loop otherwise runs to Whisper's 448-token limit, which on CPU
+# turns a 6s clip into a 30s+ decode that stalls both streams behind it.
+TOKENS_PER_SECOND = 10
+TOKEN_HEADROOM = 24
+MIN_NEW_TOKENS = 48
+MAX_NEW_TOKENS = 400
+
+
+def wav_seconds(path):
+    """Duration of the WAV the JS side wrote, or None if it cannot be read."""
+    try:
+        with wave.open(path, 'rb') as handle:
+            return handle.getnframes() / float(handle.getframerate() or 1)
+    except Exception:  # noqa: BLE001 - no cap is better than no transcript
+        return None
+
+
+def token_budget(seconds):
+    if not seconds or seconds <= 0:
+        return None
+    budget = int(seconds * TOKENS_PER_SECOND) + TOKEN_HEADROOM
+    return max(MIN_NEW_TOKENS, min(MAX_NEW_TOKENS, budget))
 
 
 def log(message):
@@ -154,11 +187,21 @@ def handle_transcribe(request):
     hotwords = (request.get('hotwords') or '').strip() or None
     started = time.time()
 
+    options = {}
+    budget = token_budget(wav_seconds(audio_path))
+    if budget:
+        options['max_new_tokens'] = budget
+
     segments, info = model.transcribe(
         audio_path,
         language=None if language in ('auto', '', None) else language,
         beam_size=int(request.get('beam_size') or 1),
         hotwords=hotwords,
+        # Only the text is used. With timestamps, a loop that never closes its
+        # last timestamp makes faster-whisper seek back and decode the same
+        # clip again, several times over: that is how 13s of audio took 120s.
+        without_timestamps=True,
+        **options,
         # The JS side already ran VAD and handed us a trimmed utterance;
         # faster-whisper's own Silero VAD would double-trim and add latency.
         vad_filter=False,

@@ -43,6 +43,12 @@ import time
 import traceback
 import zlib
 
+# ctranslate2 imports its converters at import time, and those try torch and
+# transformers (installed only for convert_ct2.py). Nothing here uses them, and
+# they cost 8 to 40s of import. The converter import catches ImportError.
+sys.modules.setdefault('torch', None)
+sys.modules.setdefault('transformers', None)
+
 # Report progress at most this often, so a fast stream cannot flood the pipe.
 PROGRESS_STEP = 0.02
 
